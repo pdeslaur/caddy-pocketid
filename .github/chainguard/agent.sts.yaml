@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/octo-sts/app/refs/heads/main/pkg/octosts/octosts.TrustPolicy.json
+# Allows an agent signed in to PocketID as the owner, through gh-sts's device
+# sign-in, to push branches, open pull requests and read CI. Its pull requests
+# are authored by octo-sts, so the owner reviews them.
+issuer: https://id.philde.net
+subject: efcaa9ca-0bd4-4837-a7d3-d34132f6d64a
+audience: ff882359-3ec4-4ba5-ab0c-d6b23fd6dd57
+
+permissions:
+    contents: write
+    pull_requests: write
+    checks: read
+    actions: read
