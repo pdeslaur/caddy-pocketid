@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	chainguard.dev/go-oidctest v0.4.0
 	github.com/caddyserver/caddy/v2 v2.11.9
-	github.com/coreos/go-oidc/v3 v3.21.0
+	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/spiffe/go-spiffe/v2 v2.10.0
 	go.uber.org/zap v1.28.0
