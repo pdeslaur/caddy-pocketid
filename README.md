@@ -8,7 +8,7 @@ A [Caddy](https://caddyserver.com) middleware plugin that protects sites with [P
 
 ## Why
 
-PocketID is a lightweight, self-hosted identity provider built for home labs and small teams. If you already run Caddy as your reverse proxy, this plugin lets you add SSO in front of any upstream service without deploying a separate auth proxy or modifying the application itself. The entire auth flow — discovery, PKCE, token exchange, and JWT validation — is handled by the plugin using the standard `coreos/go-oidc` library, so there is nothing extra to operate.
+PocketID is a lightweight, self-hosted identity provider built for home labs and small teams. If you already run Caddy as your reverse proxy, this plugin lets you add SSO in front of any upstream service without deploying a separate auth proxy or modifying the application itself. The entire auth flow — discovery, PKCE, token exchange, and JWT validation — is handled by the plugin using the standard `coreos/go-oidc` library, so there is nothing extra to operate. For clients that aren't browsers, such as MCP clients, `pocketid_bearer` accepts PocketID access tokens instead; see [Access tokens for clients that aren't browsers](#access-tokens-for-clients-that-arent-browsers).
 
 ## Getting started
 
@@ -149,6 +149,36 @@ example.com {
 With neither `client_secret` nor `client_assertion`, the plugin is a public client, relying on PKCE alone.
 
 Without a secret, the OAuth2 state is signed with a random key made at startup, so restarting Caddy fails only the logins in flight.
+
+## Access tokens for clients that aren't browsers
+
+`pocketid_bearer` protects a site for clients that send an access token instead of following redirects, such as [MCP](https://modelcontextprotocol.io) clients. It needs no client of its own: the clients sign in with PocketID themselves, and the plugin only checks their tokens, locally, against PocketID's signing keys.
+
+- A request to `/.well-known/oauth-protected-resource`, followed by the resource's path if it has one, gets the resource's metadata ([RFC 9728](https://www.rfc-editor.org/rfc/rfc9728)), naming PocketID as its authorization server. MCP clients read it to find where to sign in.
+- Any other request needs `Authorization: Bearer <token>`: a JWT access token ([RFC 9068](https://www.rfc-editor.org/rfc/rfc9068), header `typ: at+jwt`) signed by PocketID, unexpired, whose audience includes `resource`, and, with `client_id`, issued to one of those clients. Without one, or with one failing a check, the request gets `401` with `WWW-Authenticate: Bearer resource_metadata="..."`, and `error="invalid_token"` when a token was sent.
+- The `Authorization` header isn't forwarded to the backend; `forward_claim` sets headers from the token's claims, as with `pocketid_auth`.
+- A request fails with 502 while PocketID can't be discovered.
+
+In PocketID, add an API whose resource URI is `resource`, and give the clients user-delegated access to it. PocketID puts an API's resource URI in a token's audience only when the client asks for it with the `resource` parameter, as MCP clients do, and refuses a resource it doesn't know. A token stays valid until it expires, since the plugin doesn't ask PocketID about it; PocketID checks again that the user is allowed the client on each refresh, so the client's access token lifetime bounds how long a removed user keeps access.
+
+```caddyfile
+mcp.example.com {
+    pocketid_bearer {
+        issuer    https://id.example.com
+        resource  https://mcp.example.com
+        client_id {$MCP_CLIENT_ID}
+    }
+
+    reverse_proxy localhost:8081
+}
+```
+
+| Option | Required | Default | Description |
+|---|---|---|---|
+| `issuer` | Yes | — | Base URL of your PocketID instance. |
+| `resource` | Yes | — | The resource identifier: the API's resource URI in PocketID, which access tokens must have in their audience. An absolute URL without a fragment. |
+| `client_id` | No | any client | Clients whose access tokens are accepted, by their `client_id` claim. Takes several, and can be repeated. |
+| `forward_claim claim header` | No | — | Forward a claim of the access token as a request header. Can be repeated. |
 
 ## Configuration reference
 

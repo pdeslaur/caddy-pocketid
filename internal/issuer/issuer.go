@@ -4,6 +4,7 @@ package issuer
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -51,7 +52,8 @@ func (p *Provider) Discover(ctx context.Context) (*oidc.Provider, error) {
 	return provider, nil
 }
 
-// ValidateToken verifies an id_token for clientID and returns its claims.
+// ValidateToken verifies a token whose audience includes clientID, such as an
+// id_token issued to it, and returns its claims.
 func (p *Provider) ValidateToken(ctx context.Context, tokenStr, clientID string) (map[string]any, error) {
 	provider, err := p.Discover(ctx)
 	if err != nil {
@@ -67,6 +69,39 @@ func (p *Provider) ValidateToken(ctx context.Context, tokenStr, clientID string)
 		return nil, fmt.Errorf("extracting claims: %w", err)
 	}
 	return claims, nil
+}
+
+// ValidateAccessToken verifies a JWT access token (RFC 9068) whose audience
+// includes audience, and returns its claims. Its header's typ must be at+jwt,
+// so an id_token naming the same audience is refused.
+func (p *Provider) ValidateAccessToken(ctx context.Context, tokenStr, audience string) (map[string]any, error) {
+	typ, err := headerType(tokenStr)
+	if err != nil {
+		return nil, err
+	}
+	if !strings.EqualFold(typ, "at+jwt") && !strings.EqualFold(typ, "application/at+jwt") {
+		return nil, fmt.Errorf("token type %q is not at+jwt", typ)
+	}
+	return p.ValidateToken(ctx, tokenStr, audience)
+}
+
+// headerType returns the typ of a JWT's header, unverified.
+func headerType(tokenStr string) (string, error) {
+	encoded, _, ok := strings.Cut(tokenStr, ".")
+	if !ok {
+		return "", errors.New("malformed JWT")
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil {
+		return "", fmt.Errorf("malformed JWT header: %w", err)
+	}
+	var header struct {
+		Typ string `json:"typ"`
+	}
+	if err := json.Unmarshal(raw, &header); err != nil {
+		return "", fmt.Errorf("malformed JWT header: %w", err)
+	}
+	return header.Typ, nil
 }
 
 // Tokens is what the token endpoint returns. RefreshToken is empty when the
