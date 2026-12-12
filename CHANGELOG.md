@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/pdeslaur/caddy-pocketid/compare/v0.4.1...v0.5.0) (2026-12-12)
+
+
+### Features
+
+* add pocketid_bearer for clients sending access tokens ([#33](https://github.com/pdeslaur/caddy-pocketid/issues/33)) ([b14469b](https://github.com/pdeslaur/caddy-pocketid/commit/b14469be82ad7f724914753fdc2107b424950f14))
+
 ## [0.4.1](https://github.com/pdeslaur/caddy-pocketid/compare/v0.4.0...v0.4.1) (2026-12-12)
 
 
