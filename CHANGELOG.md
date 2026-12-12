@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/pdeslaur/caddy-pocketid/compare/v0.5.0...v0.5.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* keep the post-login redirect on the same site ([#35](https://github.com/pdeslaur/caddy-pocketid/issues/35)) ([84e7ee9](https://github.com/pdeslaur/caddy-pocketid/commit/84e7ee9ebfa12f5c55e54968d15f0f3e7f0489d2))
+
 ## [0.5.0](https://github.com/pdeslaur/caddy-pocketid/compare/v0.4.1...v0.5.0) (2026-12-12)
 
 
