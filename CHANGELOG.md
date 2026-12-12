@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/pdeslaur/caddy-pocketid/compare/v0.4.0...v0.4.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **deps:** drop go-jose v3 and update golang.org/x/net ([#30](https://github.com/pdeslaur/caddy-pocketid/issues/30)) ([aba0e6b](https://github.com/pdeslaur/caddy-pocketid/commit/aba0e6b497e779a2ef659f38b0e0bf7b639f0110))
+
 ## [0.4.0](https://github.com/pdeslaur/caddy-pocketid/compare/v0.3.0...v0.4.0) (2026-11-27)
 
 
