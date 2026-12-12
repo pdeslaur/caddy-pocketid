@@ -449,3 +449,55 @@ func TestStripCookies(t *testing.T) {
 		t.Errorf("Cookie = %q, want %q", got, want)
 	}
 }
+
+// TestFullFlowKeepsReturnURLOnSite checks that a request path a browser would
+// read as another host, "//host/path", lands on / after login, not off-site.
+func TestFullFlowKeepsReturnURLOnSite(t *testing.T) {
+	_, issuerURL := oidctest.NewIssuer(t)
+	m := newTestManager(t, issuerURL)
+
+	var gotPath string
+	srv := httptest.NewTLSServer(serve(m, func(w http.ResponseWriter, r *http.Request, claims map[string]any) {
+		gotPath = r.URL.RequestURI()
+		_, _ = fmt.Fprintln(w, "ok")
+	}))
+	t.Cleanup(srv.Close)
+
+	jar, _ := cookiejar.New(nil)
+	client := srv.Client()
+	client.Jar = jar
+	client.CheckRedirect = func(req *http.Request, _ []*http.Request) error {
+		if req.URL.Host == "evil.example" {
+			t.Errorf("redirected off-site to %s", req.URL)
+			return http.ErrUseLastResponse
+		}
+		return nil
+	}
+
+	resp, err := client.Get(srv.URL + "//evil.example/phish")
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	_ = resp.Body.Close()
+
+	if gotPath != "/" {
+		t.Errorf("landed on %q, want /", gotPath)
+	}
+}
+
+func TestLocalPath(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"/", "/"},
+		{"/app/page?ref=123", "/app/page?ref=123"},
+		{"/a//b", "/a//b"},
+		{"//evil.example/phish", "/"},
+		{`/\evil.example`, "/"},
+		{"https://evil.example/", "/"},
+		{"evil.example", "/"},
+		{"", "/"},
+	} {
+		if got := localPath(tc.in); got != tc.want {
+			t.Errorf("localPath(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

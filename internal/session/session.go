@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -210,7 +211,21 @@ func (m *Manager) callback(w http.ResponseWriter, r *http.Request) {
 		MaxAge: -1,
 	})
 
-	http.Redirect(w, r, payload.ReturnURL, http.StatusFound)
+	http.Redirect(w, r, localPath(payload.ReturnURL), http.StatusFound)
+}
+
+// localPath returns u if it is a path on this host, and "/" otherwise. A
+// request path such as "//example.com" or "/\example.com" would otherwise
+// redirect off-site after login: browsers read both as a host.
+func localPath(u string) string {
+	if !strings.HasPrefix(u, "/") || strings.HasPrefix(u, "//") || strings.HasPrefix(u, "/\\") {
+		return "/"
+	}
+	parsed, err := url.Parse(u)
+	if err != nil || parsed.Scheme != "" || parsed.Host != "" {
+		return "/"
+	}
+	return u
 }
 
 func (m *Manager) redirectToLogin(w http.ResponseWriter, r *http.Request) error {
