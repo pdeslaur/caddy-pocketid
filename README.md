@@ -94,7 +94,9 @@ See the [Caddy matcher documentation](https://caddyserver.com/docs/caddyfile/mat
 
 ### Refreshing sessions
 
-With `refresh`, the plugin keeps the refresh token PocketID issues with the id_token in a second cookie, `pocketid_refresh`, for 30 days, PocketID's default refresh token lifetime. Once the id_token has expired, or its cookie is gone after the browser restarts, the plugin redeems the refresh token, authenticating the client as it does for a login, and serves the request without a redirect. This keeps `fetch` requests, form posts and WebSockets working past the id_token's lifetime, which a redirect to PocketID would break. PocketID rotates the refresh token and checks again that the user is allowed the client on each refresh. A refresh token PocketID rejects is cleared, and the request redirects to log in.
+With `refresh`, the plugin keeps the refresh token PocketID issues with the id_token in a second cookie, `pocketid_refresh`, for 30 days, PocketID's default refresh token lifetime. Once the id_token has expired, or its cookie is gone after the browser restarts, the plugin redeems the refresh token, authenticating the client as it does for a login, and serves the request without a redirect. This keeps `fetch` requests, form posts and WebSockets working past the id_token's lifetime, which a redirect to PocketID would break. PocketID rotates the refresh token and checks again that the user is allowed the client on each refresh. A refresh token PocketID rejects is cleared, and the request redirects to log in. While PocketID can't be reached, the request fails with 502 and the refresh token is kept, so a PocketID restart doesn't sign anyone out.
+
+Since PocketID 3.0, a refresh token lasts only as long as the PocketID sign-in it was issued in, `SESSION_DURATION` (24 hours by default), because the plugin doesn't request `offline_access`. After that, the refresh is rejected and the request redirects to log in to PocketID again.
 
 ```caddyfile
 example.com {
