@@ -176,6 +176,7 @@ func TestBearerMetadata(t *testing.T) {
 				"resource":                 tt.resource,
 				"authorization_servers":    []any{"https://id.example.com"},
 				"bearer_methods_supported": []any{"header"},
+				"scopes_supported":         []any{"offline_access"},
 			}
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("metadata = %v, want %v", got, want)
@@ -201,7 +202,7 @@ func TestBearerChallenge(t *testing.T) {
 			if backend.reached {
 				t.Error("request reached the backend")
 			}
-			want := `Bearer resource_metadata="https://example.com/.well-known/oauth-protected-resource/mcp"`
+			want := `Bearer resource_metadata="https://example.com/.well-known/oauth-protected-resource/mcp", scope="offline_access"`
 			if got := w.Header().Get("WWW-Authenticate"); got != want {
 				t.Errorf("WWW-Authenticate = %q, want %q", got, want)
 			}
@@ -291,7 +292,7 @@ func TestBearerRefuses(t *testing.T) {
 			if backend.reached {
 				t.Error("request reached the backend")
 			}
-			want := `Bearer resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource", error="invalid_token"`
+			want := `Bearer resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource", scope="offline_access", error="invalid_token"`
 			if got := w.Header().Get("WWW-Authenticate"); got != want {
 				t.Errorf("WWW-Authenticate = %q, want %q", got, want)
 			}
