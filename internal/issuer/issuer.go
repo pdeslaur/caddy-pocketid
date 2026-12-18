@@ -124,6 +124,12 @@ type Credentials struct {
 // fetched; no token request is sent then.
 var ErrClientAssertion = errors.New("client assertion unavailable")
 
+// ErrInvalidGrant is returned, wrapped, when the issuer answers that the code
+// or refresh token is invalid, expired or revoked (RFC 6749 section 5.2), so
+// that redeeming it again can't succeed. Other failures, such as the issuer
+// being unreachable, may.
+var ErrInvalidGrant = errors.New("invalid_grant")
+
 // ExchangeCode redeems an authorization code for tokens.
 func (p *Provider) ExchangeCode(ctx context.Context, code, verifier, redirectURI string, creds Credentials) (Tokens, error) {
 	return p.requestTokens(ctx, url.Values{
@@ -187,6 +193,9 @@ func (p *Provider) requestTokens(ctx context.Context, form url.Values, creds Cre
 			Description string `json:"error_description"`
 		}
 		_ = json.Unmarshal(body, &oauthErr)
+		if oauthErr.Error == ErrInvalidGrant.Error() {
+			return Tokens{}, fmt.Errorf("token request: %s: %w %s", resp.Status, ErrInvalidGrant, oauthErr.Description)
+		}
 		return Tokens{}, fmt.Errorf("token request: %s: %s %s", resp.Status, oauthErr.Error, oauthErr.Description)
 	}
 

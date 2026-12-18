@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -28,15 +29,17 @@ type tokenRequest struct {
 // refreshIssuer is a fake OIDC issuer whose token endpoint redeems any
 // authorization code and rotates refresh tokens, like PocketID: each refresh
 // token can be redeemed once. It records the token requests it receives, and
-// advertises an end_session_endpoint, which nothing serves.
+// advertises an end_session_endpoint, which nothing serves. With failStatus
+// set, the token endpoint answers every request with that status instead.
 type refreshIssuer struct {
 	*httptest.Server
 	signer jose.Signer
 
-	mu       sync.Mutex
-	active   map[string]bool
-	issued   int
-	requests []tokenRequest
+	mu         sync.Mutex
+	active     map[string]bool
+	issued     int
+	requests   []tokenRequest
+	failStatus int
 }
 
 func newRefreshIssuer(t *testing.T) *refreshIssuer {
@@ -78,6 +81,10 @@ func (iss *refreshIssuer) token(w http.ResponseWriter, r *http.Request) {
 	iss.mu.Lock()
 	defer iss.mu.Unlock()
 	iss.requests = append(iss.requests, tokenRequest{form: r.PostForm, authorization: r.Header.Get("Authorization")})
+	if iss.failStatus != 0 {
+		http.Error(w, "unavailable", iss.failStatus)
+		return
+	}
 	switch r.PostForm.Get("grant_type") {
 	case "authorization_code":
 	case "refresh_token":
@@ -231,6 +238,48 @@ func TestRefreshRejected(t *testing.T) {
 	c := responseCookie(w, RefreshCookie)
 	if c == nil || c.MaxAge >= 0 {
 		t.Errorf("refresh cookie not cleared: %v", c)
+	}
+}
+
+// TestRefreshIssuerUnavailable checks that a refresh the issuer fails to
+// answer, because it is down or restarting, keeps the refresh token for the
+// next request and fails the request, rather than clearing the token and
+// sending the user to a login the issuer can't serve either.
+func TestRefreshIssuerUnavailable(t *testing.T) {
+	iss := newRefreshIssuer(t)
+	m := newTestManager(t, iss.URL, withRefresh)
+	refreshToken := iss.issueRefreshToken()
+	iss.mu.Lock()
+	iss.failStatus = http.StatusServiceUnavailable
+	iss.mu.Unlock()
+
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodGet, "/dashboard", nil)
+	r.AddCookie(&http.Cookie{Name: RefreshCookie, Value: refreshToken})
+
+	err := m.Handle(w, r, failNext(t))
+	if !errors.Is(err, ErrIssuerUnavailable) {
+		t.Fatalf("Handle: %v, want ErrIssuerUnavailable", err)
+	}
+	if c := responseCookie(w, RefreshCookie); c != nil {
+		t.Errorf("refresh cookie changed: %v", c)
+	}
+	if loc := w.Header().Get("Location"); loc != "" {
+		t.Errorf("redirected to %q", loc)
+	}
+
+	// Once the issuer is back, the kept refresh token renews the session.
+	iss.mu.Lock()
+	iss.failStatus = 0
+	iss.mu.Unlock()
+	w = httptest.NewRecorder()
+	reached := false
+	err = m.Handle(w, r, func(http.ResponseWriter, *http.Request, map[string]any) error {
+		reached = true
+		return nil
+	})
+	if err != nil || !reached {
+		t.Fatalf("Handle after recovery: err %v, backend reached %v", err, reached)
 	}
 }
 

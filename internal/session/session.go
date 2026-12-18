@@ -105,7 +105,11 @@ func (m *Manager) Handle(w http.ResponseWriter, r *http.Request, next Next) erro
 		return m.logout(w, r)
 	}
 
-	if claims, ok := m.authenticate(w, r); ok {
+	claims, ok, err := m.authenticate(w, r)
+	if err != nil {
+		return err
+	}
+	if ok {
 		return next(w, r, claims)
 	}
 
@@ -113,12 +117,13 @@ func (m *Manager) Handle(w http.ResponseWriter, r *http.Request, next Next) erro
 }
 
 // authenticate returns the claims of the request's id_token or, with
-// Refresh, of the one its refresh token renews.
-func (m *Manager) authenticate(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
+// Refresh, of the one its refresh token renews. It returns an error only when
+// the issuer couldn't be asked to renew the session.
+func (m *Manager) authenticate(w http.ResponseWriter, r *http.Request) (map[string]any, bool, error) {
 	if cookie, err := r.Cookie(TokenCookie); err == nil {
 		claims, err := m.issuer.ValidateToken(r.Context(), cookie.Value, m.cfg.Credentials.ClientID)
 		if err == nil {
-			return claims, true
+			return claims, true, nil
 		}
 		m.logger.Debug("rejecting token cookie", zap.Error(err))
 	}
@@ -126,38 +131,40 @@ func (m *Manager) authenticate(w http.ResponseWriter, r *http.Request) (map[stri
 	if m.cfg.Refresh {
 		return m.refresh(w, r)
 	}
-	return nil, false
+	return nil, false, nil
 }
 
 // refresh renews the session from the refresh token cookie, setting both
-// cookies again, since PocketID rotates the refresh token. A rejected refresh
-// token is cleared, so the next request doesn't try it again.
-func (m *Manager) refresh(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
+// cookies again, since PocketID rotates the refresh token. A refresh token
+// the issuer rejects is cleared, so the next request doesn't try it again.
+// When the issuer can't be asked, the refresh token is kept for the next
+// request and ErrIssuerUnavailable is returned: a redirect to log in would
+// fail just the same, and clearing the token would sign the user out.
+func (m *Manager) refresh(w http.ResponseWriter, r *http.Request) (map[string]any, bool, error) {
 	cookie, err := r.Cookie(RefreshCookie)
 	if err != nil {
-		return nil, false
+		return nil, false, nil
 	}
 	t, err := m.issuer.Refresh(r.Context(), cookie.Value, m.cfg.Credentials)
-	if errors.Is(err, issuer.ErrClientAssertion) {
-		m.logger.Error("refresh failed", zap.Error(err))
-		return nil, false
+	if errors.Is(err, issuer.ErrInvalidGrant) {
+		m.logger.Info("refresh token rejected", zap.Error(err))
+		m.clearCookie(w, RefreshCookie)
+		return nil, false, nil
 	}
 	if err != nil {
-		m.logger.Info("refresh failed", zap.Error(err))
-		m.clearCookie(w, RefreshCookie)
-		return nil, false
+		return nil, false, fmt.Errorf("%w: refresh: %w", ErrIssuerUnavailable, err)
 	}
 	claims, err := m.issuer.ValidateToken(r.Context(), t.IDToken, m.cfg.Credentials.ClientID)
 	if err != nil {
 		m.logger.Error("refreshed id_token validation failed", zap.Error(err))
 		m.clearCookie(w, RefreshCookie)
-		return nil, false
+		return nil, false, nil
 	}
 	if t.RefreshToken == "" {
 		t.RefreshToken = cookie.Value
 	}
 	m.setCookies(w, r, t)
-	return claims, true
+	return claims, true, nil
 }
 
 func (m *Manager) callback(w http.ResponseWriter, r *http.Request) {
