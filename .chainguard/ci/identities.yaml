@@ -1,0 +1,27 @@
+version: 1
+
+# Runs after merging fill the trunk cache; pull requests opened by the owner,
+# or by octo-sts for agents and Renovate, start from a read-only copy of it in
+# a pool of their own. Other pull requests get no cache.
+trust:
+  groups:
+    owner:
+      github:
+        user:
+          pdeslaur: 1692704
+    octo-sts:
+      github:
+        app:
+          octo-sts: 157150467
+  subrings:
+    trusted:
+      authors: [owner, octo-sts]
+  github_token: 1.trusted
+  cache:
+    trunk:
+      rings: [2]
+    trusted:
+      rings: [1.trusted]
+      seed: trunk
+
+identities: {}

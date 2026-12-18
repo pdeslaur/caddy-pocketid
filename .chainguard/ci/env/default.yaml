@@ -1,0 +1,13 @@
+version: 1
+
+# The newest Go, a C toolchain for the race detector, and git for listing the
+# repository's Go files. The build and module caches persist through the pools
+# in identities.yaml.
+environment:
+  packages:
+    - go-1.27
+    - build-base
+    - git
+  caches:
+    gobuild: {}
+    gomod: {}

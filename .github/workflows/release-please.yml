@@ -1,0 +1,34 @@
+name: Release Please
+# A Go module is released by its tag alone: release-please keeps a pull
+# request bumping the version and the changelog from conventional commits,
+# and merging it tags the release. fbo's update workflow then bumps the
+# plugin in caddy-sso. Chainguard Checks lints and tests every pull request.
+on:
+  push:
+    branches: [main]
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+permissions: {}
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # for octo-sts
+    timeout-minutes: 15
+    steps:
+      # release-please opens its pull request with an octo-sts token rather
+      # than GITHUB_TOKEN, so that it triggers Chainguard Checks as a trusted
+      # author. The .github/chainguard/release.sts.yaml trust policy grants it.
+      - uses: octo-sts/action@f603d3be9d8dd9871a265776e625a27b00effe05 # v1.1.1
+        id: octo-sts
+        with:
+          scope: ${{ github.repository }}
+          identity: release
+      - uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5
+        with:
+          manifest-file: .github/config/release-please-manifest.json
+          config-file: .github/config/release-please-config.json
+          target-branch: main
+          token: ${{ steps.octo-sts.outputs.token }}
