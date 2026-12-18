@@ -1,0 +1,74 @@
+version: 1
+
+# The repository's checks. Each also runs after merging, so the trunk cache
+# pull requests start from stays filled. The module proxy redirects large
+# modules' downloads to storage.googleapis.com.
+#
+# Four checks run at a time, started in the order of their names. The tests,
+# the longest, are named go-test so they start first.
+checks:
+  # The gobuild cache adds -count=1 to GOFLAGS, which turns off Go's test
+  # cache; without it, a package whose code and inputs haven't changed reuses
+  # its last result. The tests are hermetic: PocketID is a local test server.
+  go-test:
+    script: |
+      GOFLAGS=$(echo "$GOFLAGS" | sed 's/-count=1//')
+      export GOFLAGS
+      go test -race ./...
+    timeout: 15m
+    trigger: [presubmit, postsubmit]
+    network:
+      egress: [proxy.golang.org, sum.golang.org, storage.googleapis.com]
+
+  # gopls runs analyzers that vet and staticcheck don't, such as writestring.
+  # It prints its diagnostics but always exits zero.
+  gopls:
+    script: |
+      diagnostics=$(go run golang.org/x/tools/gopls@v0.24.0 check $(git ls-files '*.go'))
+      if [ -n "$diagnostics" ]; then
+        echo "$diagnostics"
+        exit 1
+      fi
+    trigger: [presubmit, postsubmit]
+    network:
+      egress: [proxy.golang.org, sum.golang.org, storage.googleapis.com]
+
+  staticcheck:
+    cmd: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+    trigger: [presubmit, postsubmit]
+    network:
+      egress: [proxy.golang.org, sum.golang.org, storage.googleapis.com]
+
+  govulncheck:
+    cmd: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+    trigger: [presubmit, postsubmit]
+    network:
+      egress: [proxy.golang.org, sum.golang.org, storage.googleapis.com, vuln.go.dev]
+
+  modernize:
+    cmd: go run golang.org/x/tools/go/analysis/passes/modernize/cmd/modernize@v0.52.0 ./...
+    trigger: [presubmit, postsubmit]
+    network:
+      egress: [proxy.golang.org, sum.golang.org, storage.googleapis.com]
+
+  vet:
+    cmd: go vet ./...
+    trigger: [presubmit, postsubmit]
+    network:
+      egress: [proxy.golang.org, sum.golang.org, storage.googleapis.com]
+
+  tidy:
+    cmd: go mod tidy -diff
+    trigger: [presubmit, postsubmit]
+    network:
+      egress: [proxy.golang.org, sum.golang.org, storage.googleapis.com]
+
+  gofmt:
+    script: |
+      unformatted=$(gofmt -l .)
+      if [ -n "$unformatted" ]; then
+        echo "Not formatted with gofmt:"
+        echo "$unformatted"
+        exit 1
+      fi
+    trigger: [presubmit, postsubmit]
