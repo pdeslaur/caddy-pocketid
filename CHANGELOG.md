@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.2](https://github.com/pdeslaur/caddy-pocketid/compare/v0.5.1...v0.5.2) (2026-12-18)
+
+
+### Bug Fixes
+
+* **bearer:** ask clients for offline_access ([#42](https://github.com/pdeslaur/caddy-pocketid/issues/42)) ([0dc3d04](https://github.com/pdeslaur/caddy-pocketid/commit/0dc3d04f059d1cc8b7e72b30e040ed17355acd45))
+
 ## [0.5.1](https://github.com/pdeslaur/caddy-pocketid/compare/v0.5.0...v0.5.1) (2026-12-12)
 
 
