@@ -26,6 +26,11 @@ func init() {
 // metadata, before the resource identifier's path.
 const protectedResourcePath = "/.well-known/oauth-protected-resource"
 
+// scopes are the scopes clients are told to ask for: offline_access, for a
+// refresh token, without which they sign in again when the access token
+// expires.
+var scopes = []string{"offline_access"}
+
 // Bearer gates requests behind PocketID access tokens, for clients that
 // aren't browsers, such as MCP clients. It serves the resource's metadata
 // (RFC 9728), naming the issuer as its authorization server, and passes on
@@ -126,6 +131,7 @@ func (b *Bearer) serveMetadata(w http.ResponseWriter, r *http.Request) error {
 		"resource":                 b.Resource,
 		"authorization_servers":    []string{b.Issuer},
 		"bearer_methods_supported": []string{"header"},
+		"scopes_supported":         scopes,
 	})
 	if err != nil {
 		return err
@@ -137,9 +143,9 @@ func (b *Bearer) serveMetadata(w http.ResponseWriter, r *http.Request) error {
 
 // challenge answers 401 with the WWW-Authenticate header pointing clients at
 // the resource's metadata (RFC 9728 section 5.1), and the RFC 6750 error code
-// when a token was sent.
+// when a token was sent, with the scopes to ask for (RFC 6750 section 3).
 func (b *Bearer) challenge(w http.ResponseWriter, errorCode string) {
-	value := fmt.Sprintf("Bearer resource_metadata=%q", b.metadataURL)
+	value := fmt.Sprintf("Bearer resource_metadata=%q, scope=%q", b.metadataURL, strings.Join(scopes, " "))
 	if errorCode != "" {
 		value += fmt.Sprintf(", error=%q", errorCode)
 	}
