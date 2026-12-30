@@ -124,6 +124,14 @@ type Credentials struct {
 // fetched; no token request is sent then.
 var ErrClientAssertion = errors.New("client assertion unavailable")
 
+// ErrGrantRejected is returned, wrapped, when the issuer refuses the code or
+// refresh token itself: with invalid_grant when it is invalid, expired or
+// revoked (RFC 6749 section 5.2), or with access_denied, which PocketID
+// answers when the user is no longer allowed the client. Other OAuth errors
+// aren't included: PocketID answers invalid_request when concurrent refreshes
+// collide, and retrying can succeed.
+var ErrGrantRejected = errors.New("grant rejected")
+
 // ExchangeCode redeems an authorization code for tokens.
 func (p *Provider) ExchangeCode(ctx context.Context, code, verifier, redirectURI string, creds Credentials) (Tokens, error) {
 	return p.requestTokens(ctx, url.Values{
@@ -187,7 +195,11 @@ func (p *Provider) requestTokens(ctx context.Context, form url.Values, creds Cre
 			Description string `json:"error_description"`
 		}
 		_ = json.Unmarshal(body, &oauthErr)
-		return Tokens{}, fmt.Errorf("token request: %s: %s %s", resp.Status, oauthErr.Error, oauthErr.Description)
+		err := fmt.Errorf("token request: %s: %s %s", resp.Status, oauthErr.Error, oauthErr.Description)
+		if oauthErr.Error == "invalid_grant" || oauthErr.Error == "access_denied" {
+			err = fmt.Errorf("%w: %w", ErrGrantRejected, err)
+		}
+		return Tokens{}, err
 	}
 
 	var t Tokens
