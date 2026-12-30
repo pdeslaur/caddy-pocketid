@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.3](https://github.com/pdeslaur/caddy-pocketid/compare/v0.5.2...v0.5.3) (2026-12-30)
+
+
+### Bug Fixes
+
+* keep the refresh token while PocketID can't be reached ([#39](https://github.com/pdeslaur/caddy-pocketid/issues/39)) ([febe096](https://github.com/pdeslaur/caddy-pocketid/commit/febe096d686ebcc301114301e48874cabc089273))
+
 ## [0.5.2](https://github.com/pdeslaur/caddy-pocketid/compare/v0.5.1...v0.5.2) (2026-12-18)
 
 
