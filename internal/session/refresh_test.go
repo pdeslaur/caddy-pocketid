@@ -30,7 +30,8 @@ type tokenRequest struct {
 // authorization code and rotates refresh tokens, like PocketID: each refresh
 // token can be redeemed once. It records the token requests it receives, and
 // advertises an end_session_endpoint, which nothing serves. With failStatus
-// set, the token endpoint answers every request with that status instead.
+// set, the token endpoint answers every request with that status and failBody
+// instead.
 type refreshIssuer struct {
 	*httptest.Server
 	signer jose.Signer
@@ -40,6 +41,7 @@ type refreshIssuer struct {
 	issued     int
 	requests   []tokenRequest
 	failStatus int
+	failBody   string
 }
 
 func newRefreshIssuer(t *testing.T) *refreshIssuer {
@@ -82,7 +84,7 @@ func (iss *refreshIssuer) token(w http.ResponseWriter, r *http.Request) {
 	defer iss.mu.Unlock()
 	iss.requests = append(iss.requests, tokenRequest{form: r.PostForm, authorization: r.Header.Get("Authorization")})
 	if iss.failStatus != 0 {
-		http.Error(w, "unavailable", iss.failStatus)
+		http.Error(w, iss.failBody, iss.failStatus)
 		return
 	}
 	switch r.PostForm.Get("grant_type") {
@@ -219,25 +221,41 @@ func TestRefreshRenewsSession(t *testing.T) {
 	}
 }
 
-// TestRefreshRejected checks that a refresh token the issuer rejects leads to
-// a login redirect and is cleared.
+// TestRefreshRejected checks that a refresh token the issuer rejects, because
+// it is revoked or the user is no longer allowed the client, leads to a login
+// redirect and is cleared.
 func TestRefreshRejected(t *testing.T) {
-	iss := newRefreshIssuer(t)
-	m := newTestManager(t, iss.URL, withRefresh)
+	for _, tt := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"invalid_grant", http.StatusBadRequest, `{"error":"invalid_grant"}`},
+		{"access_denied", http.StatusForbidden, `{"error":"access_denied"}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			iss := newRefreshIssuer(t)
+			m := newTestManager(t, iss.URL, withRefresh)
+			refreshToken := iss.issueRefreshToken()
+			iss.mu.Lock()
+			iss.failStatus, iss.failBody = tt.status, tt.body
+			iss.mu.Unlock()
 
-	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/dashboard", nil)
-	r.AddCookie(&http.Cookie{Name: RefreshCookie, Value: "revoked"})
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest(http.MethodGet, "/dashboard", nil)
+			r.AddCookie(&http.Cookie{Name: RefreshCookie, Value: refreshToken})
 
-	if err := m.Handle(w, r, failNext(t)); err != nil {
-		t.Fatalf("Handle: %v", err)
-	}
-	if w.Code != http.StatusFound {
-		t.Errorf("status = %d, want 302", w.Code)
-	}
-	c := responseCookie(w, RefreshCookie)
-	if c == nil || c.MaxAge >= 0 {
-		t.Errorf("refresh cookie not cleared: %v", c)
+			if err := m.Handle(w, r, failNext(t)); err != nil {
+				t.Fatalf("Handle: %v", err)
+			}
+			if w.Code != http.StatusFound {
+				t.Errorf("status = %d, want 302", w.Code)
+			}
+			c := responseCookie(w, RefreshCookie)
+			if c == nil || c.MaxAge >= 0 {
+				t.Errorf("refresh cookie not cleared: %v", c)
+			}
+		})
 	}
 }
 

@@ -146,7 +146,7 @@ func (m *Manager) refresh(w http.ResponseWriter, r *http.Request) (map[string]an
 		return nil, false, nil
 	}
 	t, err := m.issuer.Refresh(r.Context(), cookie.Value, m.cfg.Credentials)
-	if errors.Is(err, issuer.ErrInvalidGrant) {
+	if errors.Is(err, issuer.ErrGrantRejected) {
 		m.logger.Info("refresh token rejected", zap.Error(err))
 		m.clearCookie(w, RefreshCookie)
 		return nil, false, nil
