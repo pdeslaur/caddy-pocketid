@@ -96,7 +96,7 @@ See the [Caddy matcher documentation](https://caddyserver.com/docs/caddyfile/mat
 
 With `refresh`, the plugin keeps the refresh token PocketID issues with the id_token in a second cookie, `pocketid_refresh`, for 30 days, PocketID's default refresh token lifetime. Once the id_token has expired, or its cookie is gone after the browser restarts, the plugin redeems the refresh token, authenticating the client as it does for a login, and serves the request without a redirect. This keeps `fetch` requests, form posts and WebSockets working past the id_token's lifetime, which a redirect to PocketID would break. PocketID rotates the refresh token and checks again that the user is allowed the client on each refresh. A refresh token PocketID rejects is cleared, and the request redirects to log in. While PocketID can't be reached, the request fails with 502 and the refresh token is kept, so a PocketID restart doesn't sign anyone out.
 
-Since PocketID 3.0, a refresh token lasts only as long as the PocketID sign-in it was issued in, `SESSION_DURATION` (24 hours by default), because the plugin doesn't request `offline_access`. After that, the refresh is rejected and the request redirects to log in to PocketID again.
+Since PocketID 3.0, a refresh token lasts only as long as the PocketID sign-in it was issued in, `SESSION_DURATION` (24 hours by default), because the plugin doesn't request `offline_access` unless [`scope`](#configuration-reference) adds it. After that, the refresh is rejected and the request redirects to log in to PocketID again.
 
 ```caddyfile
 example.com {
@@ -112,6 +112,34 @@ example.com {
 ```
 
 Neither session cookie is forwarded to the backend.
+
+### Forwarding the ID token
+
+With `forward_id_token`, the plugin sets a request header to the session's ID token, unchanged, so the service behind it can prove to another service who is signed in. The other service must verify the token itself: its signature against PocketID's keys, its issuer, its audience (`client_id`) and its expiry. With `refresh`, a request that renews the session carries the renewed token. A header of that name sent by the client is replaced.
+
+> [!WARNING]
+> Whoever holds the token can act as proof of the user until it expires, an hour after PocketID issues it. Forward it only to a service that needs it.
+
+```caddyfile
+example.com {
+    pocketid_auth {
+        issuer           https://id.example.com
+        client_id        {$POCKETID_CLIENT_ID}
+        client_secret    {$POCKETID_CLIENT_SECRET}
+        scope            groups
+        forward_id_token X-Id-Token
+    }
+
+    reverse_proxy localhost:8080
+}
+```
+
+`scope groups` asks PocketID to put the names of the user's groups in the token, as its `groups` claim.
+
+- After adding a scope, users must sign in again to get it: renewing a session keeps the scopes it was signed in with.
+- PocketID ignores scopes it doesn't know, so a typo gives no error.
+- The plugin never logs the token, but with Caddy's debug logging on, `reverse_proxy` logs the headers it sends to the backend, this one included.
+- The token is kept in a cookie, and browsers refuse cookies over about 4 KB. A user in very many groups, over a hundred, can exceed that and be redirected to log in endlessly. The plugin logs a warning with the token's size when it is too large.
 
 ### Signing out
 
@@ -198,3 +226,5 @@ mcp.example.com {
 | `refresh` | No | off | Renew expired sessions with PocketID's refresh token instead of redirecting; see [Refreshing sessions](#refreshing-sessions). |
 | `set_header key value` | No | — | Inject a static header into every authenticated request before it reaches the backend. Can be repeated. Use `{$VAR}` for secrets (e.g. a shared Basic Auth credential). |
 | `forward_claim claim header` | No | — | Forward a JWT claim from the session token as a request header. Can be repeated. Common claims: `sub`, `email`, `name`, `preferred_username`. |
+| `scope` | No | — | Scopes to request besides `openid email profile`, e.g. `groups`. Takes several, and can be repeated. Users must sign in again to get a new scope. |
+| `forward_id_token header` | No | — | Set a request header to the session's ID token. Forward it only to a service that needs it; see [Forwarding the ID token](#forwarding-the-id-token). |

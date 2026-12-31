@@ -19,6 +19,8 @@ import (
 	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/pdeslaur/caddy-pocketid/internal/issuer"
 	"github.com/pdeslaur/caddy-pocketid/internal/state"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 const testCallbackPath = "/auth/callback"
@@ -45,7 +47,7 @@ func newTestManager(t *testing.T, issuerURL string, opts ...func(*Config)) *Mana
 // serve wraps Manager.Handle as an http.Handler for use with httptest.
 func serve(m *Manager, backend func(w http.ResponseWriter, r *http.Request, claims map[string]any)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		err := m.Handle(w, r, func(w http.ResponseWriter, r *http.Request, claims map[string]any) error {
+		err := m.Handle(w, r, func(w http.ResponseWriter, r *http.Request, claims map[string]any, idToken string) error {
 			backend(w, r, claims)
 			return nil
 		})
@@ -60,7 +62,7 @@ func okBackend(w http.ResponseWriter, r *http.Request, claims map[string]any) {
 }
 
 func failNext(t *testing.T) Next {
-	return func(w http.ResponseWriter, r *http.Request, claims map[string]any) error {
+	return func(w http.ResponseWriter, r *http.Request, claims map[string]any, idToken string) error {
 		t.Error("backend reached")
 		return nil
 	}
@@ -280,7 +282,7 @@ func TestAlreadyAuthenticated(t *testing.T) {
 	m := newTestManager(t, issuerURL)
 
 	var backendHit bool
-	next := func(w http.ResponseWriter, r *http.Request, claims map[string]any) error {
+	next := func(w http.ResponseWriter, r *http.Request, claims map[string]any, idToken string) error {
 		backendHit = true
 		w.WriteHeader(http.StatusOK)
 		return nil
@@ -298,6 +300,37 @@ func TestAlreadyAuthenticated(t *testing.T) {
 	}
 	if w.Code != http.StatusOK {
 		t.Errorf("status = %d, want 200", w.Code)
+	}
+}
+
+// TestTokenCookieTooLarge checks that an id_token browsers may refuse as a
+// cookie is logged by its size, never its value.
+func TestTokenCookieTooLarge(t *testing.T) {
+	fits := maxCookieSize - len(TokenCookie)
+	for _, tt := range []struct {
+		size int
+		warn bool
+	}{
+		{fits, false},
+		{fits + 1, true},
+	} {
+		core, logs := observer.New(zap.DebugLevel)
+		m := newTestManager(t, "https://id.example.com", func(c *Config) { c.Logger = zap.New(core) })
+		token := strings.Repeat("x", tt.size)
+
+		m.setCookies(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil), issuer.Tokens{IDToken: token})
+
+		if got := logs.Len() == 1; got != tt.warn {
+			t.Errorf("%d bytes: warned %v, want %v", tt.size, got, tt.warn)
+		}
+		for _, entry := range logs.All() {
+			if got := entry.ContextMap()["id_token_bytes"]; got != int64(tt.size) {
+				t.Errorf("id_token_bytes = %v, want %d", got, tt.size)
+			}
+			if strings.Contains(fmt.Sprint(entry.Message, entry.ContextMap()), "xxxx") {
+				t.Error("id_token logged")
+			}
+		}
 	}
 }
 

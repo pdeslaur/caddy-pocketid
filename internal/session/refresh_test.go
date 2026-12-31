@@ -164,8 +164,9 @@ func TestRefreshRenewsSession(t *testing.T) {
 			refreshToken := iss.issueRefreshToken()
 
 			var gotSub any
-			next := func(w http.ResponseWriter, r *http.Request, claims map[string]any) error {
-				gotSub = claims["sub"]
+			var gotToken string
+			next := func(w http.ResponseWriter, r *http.Request, claims map[string]any, idToken string) error {
+				gotSub, gotToken = claims["sub"], idToken
 				return nil
 			}
 
@@ -203,6 +204,9 @@ func TestRefreshRenewsSession(t *testing.T) {
 			idCookie := responseCookie(w, TokenCookie)
 			if idCookie == nil {
 				t.Fatal("id_token cookie not set")
+			}
+			if gotToken != idCookie.Value {
+				t.Error("backend didn't get the renewed id_token")
 			}
 			if _, err := m.issuer.ValidateToken(t.Context(), idCookie.Value, "test-client"); err != nil {
 				t.Errorf("id_token cookie invalid: %v", err)
@@ -292,7 +296,7 @@ func TestRefreshIssuerUnavailable(t *testing.T) {
 	iss.mu.Unlock()
 	w = httptest.NewRecorder()
 	reached := false
-	err = m.Handle(w, r, func(http.ResponseWriter, *http.Request, map[string]any) error {
+	err = m.Handle(w, r, func(http.ResponseWriter, *http.Request, map[string]any, string) error {
 		reached = true
 		return nil
 	})

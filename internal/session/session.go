@@ -27,6 +27,8 @@ const (
 	// pkceCookiePrefix is followed by the state nonce, giving each login flow
 	// its own verifier cookie.
 	pkceCookiePrefix = "pocketid_pkce_"
+	// maxCookieSize is the longest name and value together that browsers keep.
+	maxCookieSize = 4096
 )
 
 // ErrIssuerUnavailable is returned, wrapped, when the issuer can't be
@@ -50,7 +52,9 @@ type Config struct {
 	// Refresh stores the refresh token and renews the session with it once
 	// the id_token has expired or its cookie is gone, without a redirect.
 	Refresh bool
-	Logger  *zap.Logger
+	// Scopes are requested at login besides openid, email and profile.
+	Scopes []string
+	Logger *zap.Logger
 }
 
 // Manager gates requests behind an OIDC login. Valid sessions are identified
@@ -85,8 +89,10 @@ func New(cfg Config) (*Manager, error) {
 	return m, nil
 }
 
-// Next serves an authenticated request with the claims of its id_token.
-type Next func(w http.ResponseWriter, r *http.Request, claims map[string]any) error
+// Next serves an authenticated request with its id_token and the claims in
+// it. After a renewal, idToken is the renewed one, which the request's own
+// cookie doesn't hold.
+type Next func(w http.ResponseWriter, r *http.Request, claims map[string]any, idToken string) error
 
 // Handle completes the login at the callback path, and otherwise calls next
 // when the request has a session or redirects to log in when it hasn't. It
@@ -105,25 +111,26 @@ func (m *Manager) Handle(w http.ResponseWriter, r *http.Request, next Next) erro
 		return m.logout(w, r)
 	}
 
-	claims, ok, err := m.authenticate(w, r)
+	claims, idToken, ok, err := m.authenticate(w, r)
 	if err != nil {
 		return err
 	}
 	if ok {
-		return next(w, r, claims)
+		return next(w, r, claims, idToken)
 	}
 
 	return m.redirectToLogin(w, r)
 }
 
-// authenticate returns the claims of the request's id_token or, with
-// Refresh, of the one its refresh token renews. It returns an error only when
-// the issuer couldn't be asked to renew the session.
-func (m *Manager) authenticate(w http.ResponseWriter, r *http.Request) (map[string]any, bool, error) {
+// authenticate returns the claims of the request's id_token and the id_token
+// itself or, with Refresh, those of the one its refresh token renews. It
+// returns an error only when the issuer couldn't be asked to renew the
+// session.
+func (m *Manager) authenticate(w http.ResponseWriter, r *http.Request) (map[string]any, string, bool, error) {
 	if cookie, err := r.Cookie(TokenCookie); err == nil {
 		claims, err := m.issuer.ValidateToken(r.Context(), cookie.Value, m.cfg.Credentials.ClientID)
 		if err == nil {
-			return claims, true, nil
+			return claims, cookie.Value, true, nil
 		}
 		m.logger.Debug("rejecting token cookie", zap.Error(err))
 	}
@@ -131,7 +138,7 @@ func (m *Manager) authenticate(w http.ResponseWriter, r *http.Request) (map[stri
 	if m.cfg.Refresh {
 		return m.refresh(w, r)
 	}
-	return nil, false, nil
+	return nil, "", false, nil
 }
 
 // refresh renews the session from the refresh token cookie, setting both
@@ -140,31 +147,31 @@ func (m *Manager) authenticate(w http.ResponseWriter, r *http.Request) (map[stri
 // When the issuer can't be asked, the refresh token is kept for the next
 // request and ErrIssuerUnavailable is returned: a redirect to log in would
 // fail just the same, and clearing the token would sign the user out.
-func (m *Manager) refresh(w http.ResponseWriter, r *http.Request) (map[string]any, bool, error) {
+func (m *Manager) refresh(w http.ResponseWriter, r *http.Request) (map[string]any, string, bool, error) {
 	cookie, err := r.Cookie(RefreshCookie)
 	if err != nil {
-		return nil, false, nil
+		return nil, "", false, nil
 	}
 	t, err := m.issuer.Refresh(r.Context(), cookie.Value, m.cfg.Credentials)
 	if errors.Is(err, issuer.ErrGrantRejected) {
 		m.logger.Info("refresh token rejected", zap.Error(err))
 		m.clearCookie(w, RefreshCookie)
-		return nil, false, nil
+		return nil, "", false, nil
 	}
 	if err != nil {
-		return nil, false, fmt.Errorf("%w: refresh: %w", ErrIssuerUnavailable, err)
+		return nil, "", false, fmt.Errorf("%w: refresh: %w", ErrIssuerUnavailable, err)
 	}
 	claims, err := m.issuer.ValidateToken(r.Context(), t.IDToken, m.cfg.Credentials.ClientID)
 	if err != nil {
 		m.logger.Error("refreshed id_token validation failed", zap.Error(err))
 		m.clearCookie(w, RefreshCookie)
-		return nil, false, nil
+		return nil, "", false, nil
 	}
 	if t.RefreshToken == "" {
 		t.RefreshToken = cookie.Value
 	}
 	m.setCookies(w, r, t)
-	return claims, true, nil
+	return claims, t.IDToken, true, nil
 }
 
 func (m *Manager) callback(w http.ResponseWriter, r *http.Request) {
@@ -246,7 +253,7 @@ func (m *Manager) redirectToLogin(w http.ResponseWriter, r *http.Request) error 
 	}
 
 	st := state.Encode(nonce, r.URL.RequestURI(), m.stateKey)
-	authURL, err := m.issuer.AuthURL(r.Context(), m.cfg.Credentials.ClientID, m.absoluteURL(r, m.cfg.CallbackPath), st, challenge, m.cfg.Prompt)
+	authURL, err := m.issuer.AuthURL(r.Context(), m.cfg.Credentials.ClientID, m.absoluteURL(r, m.cfg.CallbackPath), st, challenge, m.cfg.Prompt, m.cfg.Scopes)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrIssuerUnavailable, err)
 	}
@@ -267,6 +274,10 @@ func (m *Manager) redirectToLogin(w http.ResponseWriter, r *http.Request) error 
 
 // setCookies stores the id_token and, with Refresh, the refresh token.
 func (m *Manager) setCookies(w http.ResponseWriter, r *http.Request, t issuer.Tokens) {
+	if len(TokenCookie)+len(t.IDToken) > maxCookieSize {
+		m.logger.Warn("id_token too large for a cookie: browsers may refuse it, and the user can't stay signed in",
+			zap.Int("id_token_bytes", len(t.IDToken)), zap.Int("max_cookie_bytes", maxCookieSize))
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     TokenCookie,
 		Value:    t.IDToken,

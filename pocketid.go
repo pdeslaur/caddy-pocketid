@@ -42,6 +42,11 @@ type Middleware struct {
 	Refresh            bool          `json:"refresh,omitempty"`
 	Headers            []HeaderPair  `json:"headers,omitempty"`
 	ClaimHeaders       []ClaimHeader `json:"claim_headers,omitempty"`
+	// Scopes are requested at login besides openid, email and profile.
+	Scopes []string `json:"scopes,omitempty"`
+	// ForwardIDToken, when set, is the request header set to the session's
+	// raw id_token. Whoever receives it can act as the user until it expires.
+	ForwardIDToken string `json:"forward_id_token,omitempty"`
 
 	session *session.Manager
 	logger  *zap.Logger
@@ -103,6 +108,7 @@ func (m *Middleware) Provision(ctx caddy.Context) error {
 		CookieDomain:       m.CookieDomain,
 		Prompt:             m.Prompt,
 		Refresh:            m.Refresh,
+		Scopes:             m.Scopes,
 		Logger:             m.logger,
 	})
 	if err != nil {
@@ -132,8 +138,8 @@ func (m *Middleware) Validate() error {
 }
 
 func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler) error {
-	err := m.session.Handle(w, r, func(w http.ResponseWriter, r *http.Request, claims map[string]any) error {
-		return next.ServeHTTP(w, m.injectHeaders(r, claims))
+	err := m.session.Handle(w, r, func(w http.ResponseWriter, r *http.Request, claims map[string]any, idToken string) error {
+		return next.ServeHTTP(w, m.injectHeaders(r, claims, idToken))
 	})
 	if errors.Is(err, session.ErrIssuerUnavailable) {
 		m.logger.Error("OIDC provider unavailable", zap.Error(err))
@@ -143,10 +149,10 @@ func (m *Middleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next cadd
 }
 
 // injectHeaders clones the request, removes the session cookies, and sets
-// static and claim-derived headers. Claim headers are always removed from the
-// incoming request first, so a client cannot supply its own value when the
-// claim is absent from the token.
-func (m *Middleware) injectHeaders(r *http.Request, claims map[string]any) *http.Request {
+// static and claim-derived headers, and the id_token's. Claim headers are
+// always removed from the incoming request first, so a client cannot supply
+// its own value when the claim is absent from the token.
+func (m *Middleware) injectHeaders(r *http.Request, claims map[string]any, idToken string) *http.Request {
 	r = r.Clone(r.Context())
 	session.StripCookies(r.Header)
 	for _, h := range m.Headers {
@@ -157,6 +163,9 @@ func (m *Middleware) injectHeaders(r *http.Request, claims map[string]any) *http
 		if v, ok := claims[ch.Claim].(string); ok {
 			r.Header.Set(ch.Header, v)
 		}
+	}
+	if m.ForwardIDToken != "" {
+		r.Header.Set(m.ForwardIDToken, idToken)
 	}
 	return r
 }
@@ -223,6 +232,17 @@ func (m *Middleware) UnmarshalCaddyfile(d *caddyfile.Dispenser) error {
 				return d.ArgErr()
 			}
 			m.Refresh = true
+		case "scope":
+			args := d.RemainingArgs()
+			if len(args) == 0 {
+				return d.ArgErr()
+			}
+			m.Scopes = append(m.Scopes, args...)
+		case "forward_id_token":
+			if !d.NextArg() {
+				return d.ArgErr()
+			}
+			m.ForwardIDToken = d.Val()
 		case "set_header":
 			args := d.RemainingArgs()
 			if len(args) != 2 {
