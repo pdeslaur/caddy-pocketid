@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -276,6 +277,85 @@ func TestForwardClaimStripsClientHeader(t *testing.T) {
 	}
 }
 
+// TestForwardIDToken checks that the backend gets the session's id_token as it
+// is, replacing what the client sent, and only with forward_id_token.
+func TestForwardIDToken(t *testing.T) {
+	signer, issuerURL := oidctest.NewIssuer(t)
+
+	token, err := jwt.Signed(signer).Claims(jwt.Claims{
+		Issuer:   issuerURL,
+		IssuedAt: jwt.NewNumericDate(time.Now()),
+		Expiry:   jwt.NewNumericDate(time.Now().Add(30 * time.Minute)),
+		Subject:  "user-123",
+		Audience: jwt.Audience{"test-client"},
+	}).Claims(map[string]any{"groups": []string{"admins"}}).Serialize()
+	if err != nil {
+		t.Fatalf("Serialize: %v", err)
+	}
+
+	for _, tt := range []struct {
+		name, header string
+		want         []string
+	}{
+		{name: "on", header: "x-id-token", want: []string{token}},
+		{name: "off", want: []string{"forged", "forged too"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := newTestMiddleware(t, issuerURL)
+			m.ForwardIDToken = tt.header
+
+			var got []string
+			next := caddyhttp.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+				got = r.Header.Values("X-Id-Token")
+				return nil
+			})
+
+			r := httptest.NewRequest(http.MethodGet, "/dashboard", nil)
+			r.Header.Add("X-Id-Token", "forged")
+			r.Header.Add("X-Id-Token", "forged too")
+			r.AddCookie(&http.Cookie{Name: session.TokenCookie, Value: token})
+
+			if err := m.ServeHTTP(httptest.NewRecorder(), r, next); err != nil {
+				t.Fatalf("ServeHTTP: %v", err)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("X-Id-Token = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestScope checks the scopes a login asks for, with and without scope.
+func TestScope(t *testing.T) {
+	_, issuerURL := oidctest.NewIssuer(t)
+	for _, tt := range []struct {
+		scopes []string
+		want   string
+	}{
+		{nil, "openid email profile"},
+		{[]string{"groups", "offline_access"}, "openid email profile groups offline_access"},
+	} {
+		m := &Middleware{Issuer: issuerURL, ClientID: "test-client", Scopes: tt.scopes}
+		ctx, cancel := caddy.NewContext(caddy.Context{Context: t.Context()})
+		t.Cleanup(cancel)
+		if err := m.Provision(ctx); err != nil {
+			t.Fatalf("Provision: %v", err)
+		}
+
+		w := httptest.NewRecorder()
+		if err := m.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/dashboard", nil), nopNext); err != nil {
+			t.Fatalf("ServeHTTP: %v", err)
+		}
+		loc, err := w.Result().Location()
+		if err != nil {
+			t.Fatalf("Location: %v", err)
+		}
+		if got := loc.Query().Get("scope"); got != tt.want {
+			t.Errorf("scopes %q: scope = %q, want %q", tt.scopes, got, tt.want)
+		}
+	}
+}
+
 // TestProvisionIssuerUnavailable checks that Provision succeeds while the
 // issuer is unreachable, requests fail with 502, and discovery is retried
 // once the issuer comes up.
@@ -395,6 +475,9 @@ func TestUnmarshalCaddyfile(t *testing.T) {
 		refresh
 		set_header X-Auth-Source pocketid
 		forward_claim email X-Remote-Email
+		scope groups a
+		scope b
+		forward_id_token X-Id-Token
 	}`)
 	if err := m.UnmarshalCaddyfile(d); err != nil {
 		t.Fatalf("UnmarshalCaddyfile: %v", err)
@@ -412,6 +495,8 @@ func TestUnmarshalCaddyfile(t *testing.T) {
 		Refresh:            true,
 		Headers:            []HeaderPair{{Key: "X-Auth-Source", Value: "pocketid"}},
 		ClaimHeaders:       []ClaimHeader{{Claim: "email", Header: "X-Remote-Email"}},
+		Scopes:             []string{"groups", "a", "b"},
+		ForwardIDToken:     "X-Id-Token",
 	}
 	if !reflect.DeepEqual(m, want) {
 		t.Errorf("got %+v, want %+v", m, want)
@@ -424,6 +509,9 @@ func TestUnmarshalCaddyfile(t *testing.T) {
 		"post_logout_redirect",
 		"set_header X-Only-Key",
 		"forward_claim email",
+		"scope",
+		"forward_id_token",
+		"forward_id_token X-A X-B",
 		"unknown value",
 	} {
 		d := caddyfile.NewTestDispenser("pocketid_auth {\n" + bad + "\n}")

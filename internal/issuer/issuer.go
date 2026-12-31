@@ -212,8 +212,9 @@ func (p *Provider) requestTokens(ctx context.Context, form url.Values, creds Cre
 	return t, nil
 }
 
-// AuthURL returns the authorization URL starting a login with PKCE.
-func (p *Provider) AuthURL(ctx context.Context, clientID, redirectURI, state, challenge, prompt string) (string, error) {
+// AuthURL returns the authorization URL starting a login with PKCE, asking
+// for extraScopes besides openid, email and profile.
+func (p *Provider) AuthURL(ctx context.Context, clientID, redirectURI, state, challenge, prompt string, extraScopes []string) (string, error) {
 	provider, err := p.Discover(ctx)
 	if err != nil {
 		return "", err
@@ -222,7 +223,7 @@ func (p *Provider) AuthURL(ctx context.Context, clientID, redirectURI, state, ch
 		ClientID:    clientID,
 		Endpoint:    provider.Endpoint(),
 		RedirectURL: redirectURI,
-		Scopes:      []string{oidc.ScopeOpenID, "email", "profile"},
+		Scopes:      append([]string{oidc.ScopeOpenID, "email", "profile"}, extraScopes...),
 	}
 	opts := []oauth2.AuthCodeOption{
 		oauth2.SetAuthURLParam("code_challenge", challenge),

@@ -152,7 +152,7 @@ func TestLogoutDisabled(t *testing.T) {
 	var reached bool
 	w := httptest.NewRecorder()
 	r := logoutRequest("same-origin", &http.Cookie{Name: TokenCookie, Value: iss.idToken(time.Now().Add(time.Hour))})
-	err := m.Handle(w, r, func(w http.ResponseWriter, r *http.Request, claims map[string]any) error {
+	err := m.Handle(w, r, func(w http.ResponseWriter, r *http.Request, claims map[string]any, idToken string) error {
 		reached = true
 		return nil
 	})
