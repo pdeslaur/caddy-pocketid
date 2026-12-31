@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/pdeslaur/caddy-pocketid/compare/v0.5.3...v0.6.0) (2026-12-31)
+
+
+### Features
+
+* forward the ID token, and ask for more scopes ([#49](https://github.com/pdeslaur/caddy-pocketid/issues/49)) ([1af4549](https://github.com/pdeslaur/caddy-pocketid/commit/1af454902828fb000a899f47ba7f8d66a221b0ec))
+
 ## [0.5.3](https://github.com/pdeslaur/caddy-pocketid/compare/v0.5.2...v0.5.3) (2026-12-30)
 
 
